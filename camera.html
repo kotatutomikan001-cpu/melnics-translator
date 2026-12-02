@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>メルニクス語カメラ翻訳 v3</title>
+<title>メルニクス語カメラ翻訳 v4</title>
 <style>
   :root { color-scheme: dark; }
   body { margin: 0; font-family: sans-serif; background: #10131a; color: #e8eaf2; }
@@ -37,7 +37,7 @@
 </head>
 <body>
 <header>
-  <h1>メルニクス語カメラ翻訳 v3</h1>
+  <h1>メルニクス語カメラ翻訳 v4</h1>
   <div class="sub">テイルズ オブ エターニアのメルニクス語を、カメラで撮って英字に読み替えます。書体モードを切り替えて、対訳表の書体とゲーム本編の書体の両方に対応。辞書補正と、あなたの訂正を覚える学習つき。</div>
 </header>
 <main>
@@ -47,7 +47,12 @@
   </div>
   <div class="note" id="modeNote">対訳表フォント：公式の対訳表・一覧表の書体をテンプレート照合で読みます。</div>
   <video id="cam" playsinline muted style="display:none"></video>
-  <canvas id="shot" class="shot" style="display:none"></canvas>
+  <canvas id="shot" class="shot" style="display:none;touch-action:none"></canvas>
+  <div class="row">
+    <button id="btnRecog" class="secondary">選択範囲で読み直す</button>
+    <button id="btnClearSel" class="secondary">範囲を消す</button>
+  </div>
+  <div class="note">写真が表示されたら、文字の部分をドラッグで囲んで「選択範囲で読み直す」を押すと、その範囲だけを読みます（範囲を選んでいないときは全体）。モニター撮影の写真は、文字の部分だけを囲むのがおすすめです。</div>
   <div class="row">
     <button id="btnCam">カメラを起動</button>
     <button id="btnSnap" class="secondary" disabled>撮影して翻訳</button>
@@ -70,7 +75,7 @@
   <div class="note">
     使い方のコツ：文字だけが大きく写るように撮ると精度が上がります。一覧表を撮る時は、枠線が入っても大丈夫です（罫線は自動で除去します）。<br>
     読み間違いがあったら、下の「文字ごとの訂正」で正しい文字に直して「訂正を覚える」を押してください。その文字の形を型として保存し、次から優先的に照合します（この端末の中だけに保存されます）。<br>
-    ゲーム本編の書体（横線で全部繋がる筆記体風）は「ゲーム書体」モードで読み取れます。機械学習モデルを内蔵しているため、このファイル自体が大きい（約17MB）ですが、読み取りは端末の中だけで行われます。ゲーム書体モードの初回は、モデルの準備に数秒〜十数秒かかることがあります。
+    ゲーム本編の書体（横線で全部繋がる筆記体風）は「ゲーム書体」モードで読み取れます。機械学習モデルを内蔵しているため、このファイル自体が大きい（約17MB）ですが、読み取りは端末の中だけで行われます。ゲーム書体モードの初回は、モデルの準備に数秒〜十数秒かかることがあります。モニターを撮った写真などでは、読み取り時にモアレ除去の前処理も自動で試します。写真は文字の部分をドラッグで囲むと、速く・正確に読めます。
   </div>
 </main>
 <script>
@@ -295,7 +300,7 @@ function createMLRecognizer(opts) {
           const dev = (sg.x1 - sg.x0 - adv) / (0.30 * adv);
           val -= 0.5 * Math.min(4.0, dev * dev);
         }
-        if (val > dp[sg.j]) { dp[sg.j] = val; back[sg.j] = { prev: i, ci, x0: sg.x0, x1: sg.x1 }; }
+        if (val > dp[sg.j]) { dp[sg.j] = val; back[sg.j] = { prev: i, ci, x0: sg.x0, x1: sg.x1, lp: best }; }
       }
     }
     let end = nb - 1;
@@ -305,14 +310,16 @@ function createMLRecognizer(opts) {
       if (end < 0) return null;
     }
     const parts = [];
+    let logpSum = 0;
     let x = end;
     while (x > 0 && back[x]) {
       const b = back[x];
-      parts.push({ x0: b.x0, x1: b.x1, ch: CLASSES[b.ci] });
+      parts.push({ x0: b.x0, x1: b.x1, ch: CLASSES[b.ci], lp: b.lp });
+      logpSum += b.lp;
       x = b.prev;
     }
     parts.reverse();
-    return { parts, score: dp[end] };
+    return { parts, score: dp[end], logpSum };
   }
 
   // ---------- 単語デコード ----------
@@ -350,7 +357,7 @@ function createMLRecognizer(opts) {
         segs.push({ i, j, x0, x1 });
       }
     }
-    if (!segs.length) return { text: "", parts: [] };
+    if (!segs.length) return { text: "", parts: [], logpSum: 0, nChars: 0 };
     // 一括分類
     const batch = new Float32Array(segs.length * 48 * 48);
     segs.forEach((sg, si) => {
@@ -362,9 +369,9 @@ function createMLRecognizer(opts) {
     const logp = await classify(batch, segs.length);
     // 2パスDP
     const r0 = runDP(segs, logp, bounds, penalty, null);
-    if (!r0) return { text: "", parts: [] };
+    if (!r0) return { text: "", parts: [], logpSum: 0, nChars: 0 };
     let parts = r0.parts;
-    if (!parts.length) return { text: "", parts: [] };
+    if (!parts.length) return { text: "", parts: [], logpSum: 0, nChars: 0 };
     const n0 = parts.length;
     const nLo = Math.max(1, Math.floor(W / (2.3 * h)));
     const nHi = Math.max(nLo, Math.ceil(W / (0.45 * h)));
@@ -421,11 +428,13 @@ function createMLRecognizer(opts) {
         if (bestI >= 0 && bestD <= 0.55 * (parts[bestI].x1 - parts[bestI].x0)) upperIdx.add(bestI);
       }
       parts = parts.map((p, i) => (upperIdx.has(i) && p.ch >= "a" && p.ch <= "z")
-        ? { x0: p.x0, x1: p.x1, ch: p.ch.toUpperCase() } : p);
+        ? { x0: p.x0, x1: p.x1, ch: p.ch.toUpperCase(), lp: p.lp } : p);
     }
     return {
       text: parts.map(p => p.ch).join(""),
       parts: parts.map(p => ({ char: p.ch, x: p.x0, w: p.x1 - p.x0 })),
+      logpSum: parts.reduce((a, p) => a + (p.lp || 0), 0),
+      nChars: parts.length,
     };
   }
 
@@ -436,14 +445,61 @@ function createMLRecognizer(opts) {
     return out;
   }
 
+  // ---------- 写真向け前処理（モアレ抑制: 縮小＋ガウスぼかし） ----------
+  function gaussBlur(src, W, H, sigma) {
+    if (sigma <= 0) return src;
+    const radius = Math.max(1, Math.ceil(sigma * 3));
+    const ker = [];
+    let ksum = 0;
+    for (let i = -radius; i <= radius; i++) { const w = Math.exp(-(i * i) / (2 * sigma * sigma)); ker.push(w); ksum += w; }
+    for (let i = 0; i < ker.length; i++) ker[i] /= ksum;
+    const tmp = new Float32Array(W * H);
+    for (let y = 0; y < H; y++) {
+      const o = y * W;
+      for (let x = 0; x < W; x++) {
+        let v = 0;
+        for (let k = -radius; k <= radius; k++) {
+          let sx = x + k; if (sx < 0) sx = 0; else if (sx >= W) sx = W - 1;
+          v += src[o + sx] * ker[k + radius];
+        }
+        tmp[o + x] = v;
+      }
+    }
+    const out = new Float32Array(W * H);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        let v = 0;
+        for (let k = -radius; k <= radius; k++) {
+          let sy = y + k; if (sy < 0) sy = 0; else if (sy >= H) sy = H - 1;
+          v += tmp[sy * W + x] * ker[k + radius];
+        }
+        out[y * W + x] = v;
+      }
+    }
+    return out;
+  }
+  function preprocess(imageData, factor, sigma) {
+    const W = imageData.width, H = imageData.height, d = imageData.data;
+    const dw = Math.max(1, Math.round(W * factor)), dh = Math.max(1, Math.round(H * factor));
+    const chans = [];
+    for (let c = 0; c < 4; c++) {
+      const ch = new Float32Array(W * H);
+      for (let i = 0; i < W * H; i++) ch[i] = d[i * 4 + c];
+      chans.push(gaussBlur(resample(ch, W, H, dw, dh), dw, dh, sigma));
+    }
+    const out = new Uint8ClampedArray(dw * dh * 4);
+    for (let i = 0; i < dw * dh; i++) for (let c = 0; c < 4; c++) out[i * 4 + c] = chans[c][i];
+    return { data: out, width: dw, height: dh };
+  }
+
   // ---------- 全体 ----------
-  async function recognize(imageData, penalty) {
-    if (penalty === undefined) penalty = 0.4;
+  async function recognizeOnce(imageData, penalty) {
     const { ink, W, H } = toInk(imageData);
     const inkB = new Uint8Array(W * H);
     for (let i = 0; i < W * H; i++) inkB[i] = ink[i] > 0.35 ? 1 : 0;
     const lines = [];
     const textLines = [];
+    let logpSum = 0, nChars = 0;
     for (const L of splitBands(inkB, W, H)) {
       const lh = L.by1 - L.by0;
       const stripB = new Uint8Array(W * lh);
@@ -455,12 +511,40 @@ function createMLRecognizer(opts) {
         const wF = sliceCols(stripF, W, a, b, 0, lh);
         const dF = dotF ? { data: sliceCols(dotF.data, W, a, b, 0, dotF.rows), rows: dotF.rows } : null;
         const r = await decodeWord(wF, b - a, lh, dF, penalty);
+        logpSum += r.logpSum || 0;
+        nChars += r.nChars || 0;
         if (r.text) wordResults.push({ text: r.text, offset: a, parts: r.parts });
       }
       textLines.push(wordResults.map(w => w.text).join(" "));
       if (wordResults.length) lines.push({ strip: stripB, lw: W, lh, words: wordResults });
     }
-    return { lines, rawText: textLines.join("\n") };
+    return { lines, rawText: textLines.join("\n"), logpSum, nChars };
+  }
+
+  // ---------- 前処理バリアント選択（Python 版 recognize と同じ方式） ----------
+  // モニター撮影のモアレは生画像だと分類を壊す（実写で「o」1文字になった）。
+  // 生で十分な信頼度（平均 log 確率）が得られなければ、縮小＋ぼかしの
+  // バリアントを試し、スコア（log 確率合計＋1文字ボーナス×文字数）最良を採る。
+  const BETA_CHAR = 1.2;
+  const TAU_GOOD = -0.55;
+  const PHOTO_VARIANTS = [["soft", 0.5, 0.8], ["soft2", 0.5, 1.6], ["soft3", 0.35, 1.0]];
+  const vScore = r => r.logpSum + BETA_CHAR * r.nChars;
+  const meanLp = r => r.nChars ? r.logpSum / r.nChars : -Infinity;
+  async function recognize(imageData, penalty) {
+    if (penalty === undefined) penalty = 0.4;
+    const good = r => r.nChars >= 3 && meanLp(r) >= TAU_GOOD;
+    let best = await recognizeOnce(imageData, penalty);
+    let bestName = "raw";
+    if (!good(best)) {
+      for (const [name, f, s] of PHOTO_VARIANTS) {
+        const r = await recognizeOnce(preprocess(imageData, f, s), penalty);
+        if (vScore(r) > vScore(best)) { best = r; bestName = name; }
+        if (good(best)) break;
+      }
+    }
+    best.variant = bestName;
+    best.meanLogp = meanLp(best);
+    return best;
   }
 
   return { recognize };
@@ -871,6 +955,54 @@ const shot = document.getElementById('shot');
 const btnSnap = document.getElementById('btnSnap');
 let stream = null;
 
+// ---------- 範囲選択（クロップ） ----------
+const shotBase = document.createElement('canvas');
+let selRect = null; // shotBase ピクセル座標 {x, y, w, h}
+function redrawShot() {
+  if (!shotBase.width) return;
+  shot.width = shotBase.width; shot.height = shotBase.height;
+  const c = shot.getContext('2d');
+  c.drawImage(shotBase, 0, 0);
+  if (selRect) {
+    c.strokeStyle = '#e91e63';
+    c.lineWidth = Math.max(2, shot.width / 200);
+    c.strokeRect(selRect.x, selRect.y, selRect.w, selRect.h);
+    c.fillStyle = 'rgba(233,30,99,0.10)';
+    c.fillRect(selRect.x, selRect.y, selRect.w, selRect.h);
+  }
+  shot.style.display = 'block';
+}
+let dragStart = null;
+function shotPos(e) {
+  const rect = shot.getBoundingClientRect();
+  return {
+    x: Math.min(Math.max((e.clientX - rect.left) * shot.width / rect.width, 0), shot.width),
+    y: Math.min(Math.max((e.clientY - rect.top) * shot.height / rect.height, 0), shot.height)
+  };
+}
+shot.addEventListener('pointerdown', e => {
+  if (!shotBase.width) return;
+  dragStart = shotPos(e);
+  try { shot.setPointerCapture(e.pointerId); } catch (err) {}
+});
+shot.addEventListener('pointermove', e => {
+  if (!dragStart) return;
+  const p = shotPos(e);
+  selRect = { x: Math.round(Math.min(dragStart.x, p.x)), y: Math.round(Math.min(dragStart.y, p.y)),
+              w: Math.round(Math.abs(p.x - dragStart.x)), h: Math.round(Math.abs(p.y - dragStart.y)) };
+  redrawShot();
+});
+shot.addEventListener('pointerup', () => {
+  if (!dragStart) return;
+  dragStart = null;
+  if (selRect && (selRect.w < 8 || selRect.h < 8)) selRect = null;
+  redrawShot();
+  if (selRect) setStatus('範囲を選択しました。「選択範囲で読み直す」でその範囲だけ読み取ります。');
+});
+document.getElementById('btnRecog').onclick = () => { if (shotBase.width) processCanvas(shot); };
+document.getElementById('btnClearSel').onclick = () => { selRect = null; redrawShot(); setStatus('範囲を消しました。全体が対象です。'); };
+
+
 document.getElementById('btnCam').onclick = async () => {
   try {
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
@@ -884,8 +1016,13 @@ document.getElementById('btnCam').onclick = async () => {
 function processCanvas(canvas) {
   setStatus('読み取り中…');
   corrArea.innerHTML = '';
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const srcC = shotBase.width ? shotBase : canvas;
+  const rr = selRect || { x: 0, y: 0, w: srcC.width, h: srcC.height };
+  const offC = document.createElement('canvas');
+  offC.width = rr.w; offC.height = rr.h;
+  const octx = offC.getContext('2d', { willReadFrequently: true });
+  octx.drawImage(srcC, rr.x, rr.y, rr.w, rr.h, 0, 0, rr.w, rr.h);
+  const data = octx.getImageData(0, 0, rr.w, rr.h);
   setTimeout(async () => {
     try {
       let result;
@@ -907,9 +1044,10 @@ function processCanvas(canvas) {
 
 btnSnap.onclick = () => {
   if (!stream) return;
-  shot.width = video.videoWidth; shot.height = video.videoHeight;
-  shot.getContext('2d').drawImage(video, 0, 0);
-  shot.style.display = 'block';
+  shotBase.width = video.videoWidth; shotBase.height = video.videoHeight;
+  shotBase.getContext('2d').drawImage(video, 0, 0);
+  selRect = null;
+  redrawShot();
   processCanvas(shot);
 };
 
@@ -920,10 +1058,11 @@ fileInput.onchange = () => {
   const img = new Image();
   img.onload = () => {
     const maxW = 1400, scale = Math.min(1, maxW / img.naturalWidth);
-    shot.width = Math.round(img.naturalWidth * scale);
-    shot.height = Math.round(img.naturalHeight * scale);
-    shot.getContext('2d').drawImage(img, 0, 0, shot.width, shot.height);
-    shot.style.display = 'block';
+    shotBase.width = Math.round(img.naturalWidth * scale);
+    shotBase.height = Math.round(img.naturalHeight * scale);
+    shotBase.getContext('2d').drawImage(img, 0, 0, shotBase.width, shotBase.height);
+    selRect = null;
+    redrawShot();
     processCanvas(shot);
     URL.revokeObjectURL(img.src);
   };
