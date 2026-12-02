@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>メルニクス語カメラ翻訳（試作）</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; font-family: sans-serif; background: #10131a; color: #e8eaf2; }
+  header { padding: 14px 16px 6px; }
+  h1 { font-size: 19px; margin: 0 0 4px; }
+  .sub { font-size: 12px; color: #9aa3b8; line-height: 1.5; }
+  main { padding: 10px 16px 30px; display: flex; flex-direction: column; gap: 12px; }
+  video, canvas.shot { width: 100%; border-radius: 10px; background: #000; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  button { flex: 1; min-width: 130px; padding: 13px 10px; font-size: 15px; font-weight: 700;
+           border: 0; border-radius: 10px; background: #3b82f6; color: #fff; }
+  button.secondary { background: #2a3040; color: #dbe2f0; }
+  button:disabled { opacity: .45; }
+  #result { background: #171b26; border: 1px solid #2a3040; border-radius: 10px; padding: 12px;
+            font-size: 17px; line-height: 1.6; white-space: pre-wrap; word-break: break-all; min-height: 52px; }
+  #status { font-size: 12px; color: #9aa3b8; min-height: 16px; }
+  .note { font-size: 12px; color: #9aa3b8; line-height: 1.6; }
+</style>
+</head>
+<body>
+<header>
+  <h1>メルニクス語カメラ翻訳（試作）</h1>
+  <div class="sub">テイルズ オブ エターニアのメルニクス語を、カメラで撮って英字に読み替えます。一覧表の書体の文字が対象です。</div>
+</header>
+<main>
+  <video id="cam" playsinline muted style="display:none"></video>
+  <canvas id="shot" class="shot" style="display:none"></canvas>
+  <div class="row">
+    <button id="btnCam">カメラを起動</button>
+    <button id="btnSnap" class="secondary" disabled>撮影して翻訳</button>
+  </div>
+  <div class="row">
+    <button id="btnFile" class="secondary">写真を選んで翻訳</button>
+    <input type="file" id="file" accept="image/*" style="display:none">
+  </div>
+  <div id="status"></div>
+  <div id="result">（ここに結果が出ます）</div>
+  <button id="btnCopy" class="secondary" disabled>結果をコピー</button>
+  <div class="note">
+    使い方のコツ：文字だけが大きく写るように撮ると精度が上がります。白地に黒文字・黒地に白文字どちらでもOK。
+    単語同士が繋がった書き方にもある程度対応しますが、ゲーム本編の筆記体風フォント（横線で全部繋がる書体）は一覧表の書体と違うため、今はうまく読めません。
+  </div>
+</main>
+<script>
+"use strict";
+const TEMPLATES = [{"char": "A", "kind": "upper", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAmCAAAAACXalb8AAAAx0lEQVQ4EY3Bhw3DMADAMOn/o9Xs6QAljS8SV8YHgbgwPsgkTsaYzOJkjMkiDsaQbGJnDMkuNsaInGJljMgpVsaAXMXCeJGHmBlP8hIT40EGAowb2cRMVgHGlaxiJ4vAOMgqbmQWxko28SaQAXKITyb/Sf4mfzP5TwZyiG/GQg4xZuzkEAPGhZziwbiRUwjExniQXTKJjfEkm2QWK+NFVsksVsabLEImsTJGZBJC7IwhgbgxhgTixhgT4sb4IHFjfJC4Mb4YNz9SalIDMkqxugAAAABJRU5ErkJggg=="}, {"char": "B", "kind": "upper", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAApCAAAAABmPOQpAAAAwElEQVQ4EY3BAVLkMBDAQOn/jxaJx0lRLNy523gY/yTEIrf4k0AMGfErucQmW3ySWzzkET/IEpssySW+kxGbLIHc4iEjNlniIkssssWQEYssAbLFkBGbjGSLISNessgWQ0Y8ZJiMWGTEQ4bJiJs8YpNh8oe4ycPkkCFHMpATGSD/FRhyJDlmcsg4ZZwyThmnjFPGKeOUcco4ZZwyThmnjFPGKeMXEh/kES8hXjJki4fc4iWLyRIvucRLFuODXOKnL/8fSAzWgxk8AAAAAElFTkSuQmCC"}, {"char": "C", "kind": "upper", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAApCAAAAABmPOQpAAAAw0lEQVQ4EY3BAZLaMADAQOn/j1Zjg+MrkBnvGiBL/CVLgIFssckWGBdZYpMlLgbILTa5BRjIFptsgSFb/E9umWzxSZZkix9kkSV+kzeTKZ7Ii8kUj2QyGeKZTCZDPJPJZIon8mLIFA9kygAZ4heZAuMiQ3yStwBjkiH+krcYjBe5xSBLTHIqOSanMk4Zp4xTxinjlHHKOGWcMk4Zp4xTxinjlHHK+CIQX2SJRS6xyIu8xSJD3GQymeIml7jJkPFFLvHpHxUETAtz7g53AAAAAElFTkSuQmCC"}, {"char": "D", "kind": "upper", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAApCAAAAABmPOQpAAAAs0lEQVQ4EY3BgWGDMADAMPv/oz1KIB0drJGMK5niwjjJjZiMnTyKwXiR/8SLAfJFbAzkqwBDfolBrgJDpriQtzCZ4pNMyRR35CSnuCcHOcQTGeQQT2SQQzySnQzxTHYyxDPZyRDPZCdDPJOdsUqWyTJZZkzyn4w78haDcUM2cWWsMlYZq4xVxipjlbHKWGWsMlYZq4w/ZBOf5BQn2cRJBjnESV5ikp0cYpJNTLIz/pBNfPoBGgU6EFUCn1YAAAAASUVORK5CYII="}, {"char": "E", "kind": "upper", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACsAAAApCAAAAACJ/o8XAAAA2klEQVQ4EY3BgW3EIAAEMN/+Q1+B9KtHCWrs1JL6V2pJHaWW1BR1lFpSU9RR1JSaoo6iptQQ6ijUkBpCHYUaUgR1FBQpgjoKihRBHQVFSgx1FENJiaGOYiipmOoopkrFVEcxVSqmOoqp0nin0nip8VrjtcZrjffivdRNXGqXuolL7VJ3sdQudReX2qQexFKb1JOYapN6ElNtUo9iqE3qUQy1ST0LapN6FtQmdRDUt9RJqG+pk1DfUndBifoWH/URQ4ma4hK/6k8MRWqKSxpL/YmhSE2xNHUX6u4HYUJfBfMUJ5YAAAAASUVORK5CYII="}, {"char": "F", "kind": "upper", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAnCAAAAABcNoVZAAAA3ElEQVQ4EY3BAWKCMADAwOT/j84oBUQFx52xMX4xY5K4J2FMEreEMFZC3BECYyXENYEAYxCISwKxMAaBuCBDLIyFLOKbDDEYC1nEFxliZYAM8UFWMRnIEB9kislAhngjm9gYsooz2cTOkFWcyCYOJlMc5BAHk59iJw/EIA+FPCaPyWPGLTnLuCUvgXFDXmJhXJKXWBlX5BAb45vsYhAC44tsYiWLMD7JFJMMYbyTKXYyhHEmU5zIIowTWcU7CTBeZIhrxk6GuGNsBOIHYyUQPxmDEP8wQIh/GUg88AeuJFsEnnVZ0gAAAABJRU5ErkJggg=="}, {"char": "G", "kind": "upper", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAApCAAAAABmPOQpAAAA5ElEQVQ4EY3Bh2HDMADAMPL/o1kPecQjDWAc5FVgDPJNYMzkuwAD5D8BBvK/wJCTOMhJmBziQnbJIe5kkwzxTIZkFW9kkFW8kUEWMRgXMsgiNsYnGWQVgxAnMmQyi40QG9mEySIGmcVEdoEhq1jJXYAhQyzkKmYGsomJXMRCfpX8KvlV8quMmZzFE2OQXTwxJkIgm3hggEwCZIg7A2QWIKu4M0BmMZFV3Bggs5jJKq6MiUCsZBUXxpUs4sK4k1l8Mh7IJD4ZT2QSH4xHMokz45lM4sR4I8SJ8UqIg/FOiJ3xhcTuDwmPXAX1seTzAAAAAElFTkSuQmCC"}, {"char": "H", "kind": "upper", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAApCAAAAABmPOQpAAAApElEQVQ4EY3BAXICMRDAMPv/j3ahgSsJDF3J+EYuGX/kG+NO/mcgI8ZOPgtjJ4d4MHbyIl4YO7nExtjJQxyMnSxxMnayxMnYyRInYydLnIydLHEydrLEydjJEidjJ0ucjJ0scTJ2ssRJxmRMxowpY8qYMqaMKWPKmDKmjCljypgypowpY8r4QOKNPMWTQFxkkYd4kru4yC95iIvcxEV+GW/kJk4/vsE7ChGXvTUAAAAASUVORK5CYII="}, {"char": "I", "kind": "upper", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAApCAAAAABmPOQpAAAAs0lEQVQ4EY3BAZKCMADAwOT/j84VBE+FMt01OcQz+REzJhdxx+ROXJhMxDeTqfhkyFz8M+RJnAx5Fi8GMiQzsTOQIWQXG/kQGwPZhMQXOcRggAxxR3YBxiBD3JMhMAYZYkKGMDYCMSWQsROIKSHjRYg5wTgI8UBDTvFAWSbLZJmxylhlrDJWGauMVcYqY5WxylhlrDJWGauMO8aFcSFD/JJDnGQTb7KTQ5xkE2+yMy5kiF9/er1ICW3DMToAAAAASUVORK5CYII="}, {"char": "J", "kind": "upper", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAoCAAAAACtYDeMAAAAs0lEQVQ4EY3BCZLCMADAMPv/j/YGSrO9YCIZv8lLgPGdTIHxjRyF8UwuMp7ITcYDucu4kX+BvGVcyS42MmScyUdMMmScyCYOZMg4kLc4kyFjkre4kiFjJ0M8kCFjIxBXMmW8CMSJnGUMQhzIXcaFPMs4kq+SXchPskxWZawyVhmrjFXGKmOVscpYZawyVhmrjFXGKmOVcSfEjXzEJBCTbOQjdjLEJBvZxCQvsZO3jCsZ4uYPMbhJBa4gh4YAAAAASUVORK5CYII="}, {"char": "K", "kind": "upper", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAmCAAAAACXalb8AAAAm0lEQVQ4EY3Bh2HCABDAQGn/oRUTF1xC+DtDZgyQCeNFvspYyVk8GTs5izvjRE7iyriQt7gwzuQiToyDPMSbsZE/xc54kc9iZYD8K36ZPMRGVrGQm7iTRSAn8YmEbOIbGZMxGTOmjCljypgypowpY8qYMqaMKWPKmDKmjCnjQSAeZBM7WcRBVrKJnbzETlayiYMsYicr40EWcfcD1cE2CYT6UNcAAAAASUVORK5CYII="}, {"char": "L", "kind": "upper", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAoCAAAAACtYDeMAAAAzElEQVQ4EY3BAW6DMADAQPv/j/YohAIiqXZnrElcjBUhbowVIW6MBYG4MeZkEzfGnHzExZiTj7gYc7KLL2NODnEyFuQQg7EgQxyMBRniYKzIEDtjRU7xYSzJKTbGmpwCjDW5hPGDXDJ+kBv5N/k3YyczcWMM8hUzxkm+YsK4yBATxo0M8WbcySHejAc5xIvxIId4MZ5kFy/GSSBkFy/GIJtANvFmDLIJZBNvxiAfIZt4M06yCYGYML4kEIgZ40mIKeNJYs54kFgwHoyVPyHDUQSxSlfVAAAAAElFTkSuQmCC"}, {"char": "M", "kind": "upper", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAoCAAAAACtYDeMAAAAxElEQVQ4EY3BiYGCQADAwKT/onMon7DL6YzJS3wlUyG7WMn/4iBTMZIHcSffxMZAvomFcZB/hDEho4wncpExkCnjQp5kfJAngXGQB/Fi7GQQH4ydXMSNsZNTjIyNnGLC2MgpJuRXyc/kZ8ZKNvHAWMkmHhgbWcUDYyOrWAhxY+xkFcgiroydrAJ5iQvjIKuQRVwZJ3kLhLgxTvIWU8YHeYsZ45O8xIxxJYuYMG5kESPjThYxMEZCDIwJIe6MKYkbY864+QO9W0sEIaFlDwAAAABJRU5ErkJggg=="}, {"char": "N", "kind": "upper", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAoCAAAAACtYDeMAAAAtUlEQVQ4EY3BAWKcMADAMPv/j/YChd6AcI0ksUgglsgQK2QXf5ND/EV+xXdyEe/kKabkXVzIMlkmy4wpeTAe5C4G40Ju4mSc5CYujEFu4klWJctkmSyTj/hKPuIrk1PsJGZMTjHIEBOGnAJkiAkDOQTIJp4M5BQgQzwZIIcAgZgwBjnEO2MjP+KdsZFDvDJ2cog3xg85xAvjJLt4YfySXcwZH7KLKeN/sokZ40I2MWHcyRAP/wDUaj0IJklNqwAAAABJRU5ErkJggg=="}, {"char": "a", "kind": "lower", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACkAAAAnCAAAAAC3AT5aAAAAxElEQVQ4EY3BCXKDMADAQOn/j1ZDOA2mk13jhRAXxgshLowXAnEy5mQRB2NOFnEwpmQVO2NKNrExZuQQK2NCLuLLeJJBLIwHGcXCuJO7+DBuZJdsAoyB7OJDVoFxIbvYyCIwTrKKK/kIYyObeJAwvmQTU2Ygh3ij/Ep+Jb8yOcQ/DJBTvDBWcooJ4ySnuDEu5CIGxkAOMTBGsouBcSerGBgP8hUD40kWMTBmBGJgzAjEwJgSYmDMSQyMF8bAeGEMjBfG4A+idU4FzM25cwAAAABJRU5ErkJggg=="}, {"char": "b", "kind": "lower", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAWCAAAAACTEFFRAAAAh0lEQVQoFY3BAW7DMBDEQPL/j97a2pOTogmqGSHcpMI3AmGRET6SSyh5hD/kFoa8hN9kCUOWIJfwRpYwpAJyC5tUGLKEm9zCIhWGLKGkAlJhSIUhQ0YoqbBJyQglFTYpGaGkwiYlj3CRLZQM+Spc5GHkkEGOxIAcCAaQfwUMciRGDskxI4d+ABOlKgsaRStjAAAAAElFTkSuQmCC"}, {"char": "c", "kind": "lower", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAWCAAAAACTEFFRAAAAh0lEQVQoFY3BCZKDMADAMPv/j/aScJQuzQySITdxI5fAQD7iRk4BxkZOcSOH2Bggl7iRS2Agl7iTjzDkFP/JJZNTPMlFTvGTnOQQC3KQQ6zITnaxJpPsYk0m2cWaTCZTrMjOkCkWZAgDZIifZAiMjQzxJENsjEmG+CZTDAbyFPIl5DV5TV77A375KwzYsucWAAAAAElFTkSuQmCC"}, {"char": "d", "kind": "lower", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAZCAAAAABiRuOEAAAAgUlEQVQ4EY3BAWKCMADAwOT/j45IiziljjvjIN/iZAxyLQ7Gk6zFYID8Fk8G8p/YGPIuJnkXGHKKd3IKk1N8kJfkFN/kRQ5xTSaZYkUGmWJFBpliSXYyxZLsZIg12ckQa7KTIdZkZ7KJX2STcZfcJreZ3GRckk8ZV+QlJuOCbOKvB7fmJw09UISyAAAAAElFTkSuQmCC"}, {"char": "e", "kind": "lower", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACsAAAAoCAAAAABColyyAAAAxklEQVQ4EY3BgW3EMBDAMGn/oVU73wJxPweENC7GyLgYF2NkXIxNYiSxGZvESGIzFiFGQizGIsRIiMVYhBgJsRggECOBAAMEYiQQYCBLjGQJDGSJkSyBgSwxkiUwZIuRbGHIFiPZwuSdMHkpeS15LXkteS15z+SljP/kTxyML/IrDsY3+YiD8U0+4mA8kEscjAdyiYPxRLY4GE9ki4PxSJY4GI9kiYPxTCAOxkCIgzEQiDtjIsSdMRHizhhJ3BkjiTtjZtz9ADzsWALYV2eKAAAAAElFTkSuQmCC"}, {"char": "f", "kind": "lower", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAoCAAAAACtYDeMAAAA1klEQVQ4EY3BAWKCMADAwOT/j86gBcUByp0xGV+ZMRnfSMZk3BPCGCRuCYExSNwRAoyVENdkEWCshLgki1gYC4G4IotYGSCLOJNVDAbIIk5kiMFAVvGfDDEZyCo+yRQbQ4b4IJvYGDLEgexiZzLFm+zixWSKF9nFm/wQO3kiFvJU8pg8Jo8Zt+Qo444cBMY1OYiFcUleYjKuyC52xpns4s04kU0cGf/IJj4Zn2SK/4wjmeLMOJAhrhgvMsQ1YyeruGNsBOILYxCIr4yVED8YIMRPBhIP/AEIqVcElaW9IgAAAABJRU5ErkJggg=="}, {"char": "g", "kind": "lower", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACkAAAApCAAAAACNC18qAAAA10lEQVQ4EY3BiYGCQADAwKT/onPILson54yxkQdhvMizwFjIswAD5D+BgXzEJAdhyBQn8pHJEDdkk0xxSzYyxBcyyRAr40QmWcUgcSKDrGKSOJJBVjEJcSCDDDEJsSNDMsUgi5hkCtnEIDcCkylWchVgyCZe5CwWJkfJjZBfya/kV4Y8i5XxIntxw5jkLW4Yb7KJK2NHprgw9mSIC+NAhjgzjmSIE+NEVnFinMkqjowLWcWBcSUvcWDckUXsGbdkETvGPYHYMb4QiA/jKyHejO8k3ownxuYPhkBSCr8US6QAAAAASUVORK5CYII="}, {"char": "h", "kind": "lower", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAXCAAAAABYTIL0AAAAb0lEQVQoFY3BgWkEMRDAQKn/ohXwkXBrPx/PGJ/ILowX+cJ4yH8M5IqB3MiYZBcPY5KXeDEm+RODMcmvmIxJHrEzJnnEzpjkETtjkiUOxiRLHIxJljgYkyxxMCZZ4mBMssTBmGSJg8md5Jpck1v9ADjbJgazCawgAAAAAElFTkSuQmCC"}, {"char": "i", "kind": "lower", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAWCAAAAACTEFFRAAAAeklEQVQoFY3BAZKCMADAwOT/j861giOOtMeufIsl+RW35F78MFmIbyZLcWWyER8mW/FmshcnQ/4RL4ZMySEmuYjJQKYE4kpOMRjIFDfkEGCADHFLpgADZIp7MgTGIEOsCIQxyRBLEsaLQKxJxkEgdoyTEDvyVPKYPNUf59IvAgc+P1wAAAAASUVORK5CYII="}, {"char": "j", "kind": "lower", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACkAAAAXCAAAAACzezn3AAAAe0lEQVQoFY3BgRGEIBAEwZn8g94HfdQTtOw2vBMIjeGF/AUMj+QUDGtSxbAiE8OCzAwTWTHcyRA20hkqGcIgjaGQXbiQxnAhu1BIYzhJF+6kMQzShYl0hp10oZKDYSMQCikMjRAKuTOAhCtZMFTywHCQN/KVfCVfyUf5AWAwIhMTGSdtAAAAAElFTkSuQmCC"}, {"char": "k", "kind": "lower", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAUCAAAAADe2PBaAAAAZUlEQVQoFY3BCQKCMADAsPb/j654IBsqLjFkjYEsMTaywHiQWXwwXmQSZ8ZBBnFijGQQE2MioxgYAzmJg/EmX8TOeJIf4sXYyJV4MOSfuJOzmMhdgEziKwnkEJdkF5dElskyk0U367EeCA7Fpp4AAAAASUVORK5CYII="}, {"char": "l", "kind": "lower", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAoCAAAAACtYDeMAAAAwklEQVQ4EY3BCZLCMADAMPv/j/YCbemRZAfJWJM4GSsCcTJWhLgwFgTiwpiTl7gw5uQtTsacvMXJmJOP+DLmZBMHY0E2sTMWZBM7Y0F2sTFWZBcfxooc4s1YkkO8GGtyCDDW5Csw/iGnjH/IhfxMfia/ytjIKWaMg3zFhPElXzEyTnKIkXEhhxgYV7KLgXEjmxgYd/IRA+NOPmJgPMhbDIwHeYuB8SAvMTIe5CVGxoNATBgPQswYd0JMGXcSc8adsfAHqCBKBB958ucAAAAASUVORK5CYII="}, {"char": "m", "kind": "lower", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAApCAAAAABmPOQpAAAAwElEQVQ4EY3BiUHDMADAQGn/oUVJHfLYKb2TXawIxEb+ETv5IM5kKWbyQZwZ8o/YGG/ySYBxJo8yFmSW8USujBt5YFzIk4wTeRIYB1mLX8YfmcTB2MlF3BiDnMXEGOQQC8abHGLF5DvJ1+RrxiAnMTMGGWLNGGSINWOQIdaMnbzFmrGTIZaMP/IWS8ZBNrFknMgmVowT2cSKcSabWDAuZBMz40ZeYmbcyUtMjIm8xJ2xIMSdsSLEjbEkxJXxQOLiBwc9SAU3G+JeAAAAAElFTkSuQmCC"}, {"char": "n", "kind": "lower", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAoCAAAAACtYDeMAAAAqUlEQVQ4EY3BgWGDMADAMPv/o72WhTIKZJGEWCMQS+QtFsiv+JcM8R85xJScxDO5ilvyKM5kmSyTZcY9+ZJxJSexMc7krzgYH3ISZ8abnMWVybe4JctkmSyTQ0zJIaZMdjFlsospQ3YxY8guZgxkFxMGyBATxosM8cx4kSGeGW8yxCNjI0M8MX7JEA+MQYa4Z3zIJu4ZB9nELeMP2cQd40Q2cWV8kbe4+AEzYzkHdB75PwAAAABJRU5ErkJggg=="}, {"char": "O", "kind": "upper", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAjCAAAAADHp8dPAAAAt0lEQVQ4EY3BAWKCMADAwOT/j86KUGQgyp3xjBiPCMaZTLGRwdjJJyEvxkZ+MFbyi7GQKVZyZoDs4kCODGSKE3kzZIoL2ZlMcSU72cUnMskqbsgki7gnGxninkzymDwmjxkbiYXcMDYCcST/GCt5iY38F8ZKvgqMlXwRg/Ei9+LFWMiN2BkLmeKOMcgqvjAGGWIS4sIAGWIjizgzQCAmWcSZgUC8yRBnBkIcCMSFgcQDhsQThvHIHwFjPhWLFvWaAAAAAElFTkSuQmCC"}, {"char": "P", "kind": "upper", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAoCAAAAACtYDeMAAAAwElEQVQ4EY3BCXKDQBDAQOn/j1bYcQ4TA7XdBsiPuGcgf+KWISdxw+Qsbpj8E9fkQ1yTEci3uCYjDvISl2SJISMuyRJDRlySJYacxTtZYsi9kCWG3AmQJYZciiFLDPkQv0wghpzFOxOIIe/izARiyK/4YLLJZJPJJpNNJhAbTCA2mEBsMIHYYAKxwQRigwnEBhOIDYYQGwwhNhhCbDCEOBiPDCSQQzwwkJAlHhhIyBIPDDCQQzwwXuQQD4xvEo++AGL9UwVUir+SAAAAAElFTkSuQmCC"}, {"char": "Q", "kind": "upper", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACsAAAAlCAAAAAD+PE9sAAAAzUlEQVQ4EY3BiXHDQBDAMLL/ohlZ50erc2YMGCdZ4n8GyCZ2hnwVdyb/iclkiRdZYjI5xYecYjJ5iAs5xWTyEBdyisnkFB9yismQU7zJEoOBLPEkSwwGyBKLLDEYD/IUB1liMF7kLgbjRt5iMHayxGDsZInB2MkSg7GTJQZjJ0sMJr+S38nvjJ3cxcHYyVU8GYME8hFvxoUcQl7iwriQQ8gSg3EhD8kpJuNCDiEPcWNcCYEc4s7YCcTG2AmxM3ZC7IydxBfGTuILY2d88wc7l1QEV01FsQAAAABJRU5ErkJggg=="}, {"char": "R", "kind": "upper", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAmCAAAAACXalb8AAAAoUlEQVQ4EY3BgXGDQBDAQKn/ohXAPJB4MtyucTDeGDuJN8ZO4o2xEeKNAQLxxpBdvDE5xBs5xYOc4ianeJBbnGSJm/wSO1niJqfkECCXOMkSILtAnmIjS3wIhPwvFoHkX/EgyZiMyZjJkDFlTBlTxpQxZUwZU8aUMWVMGVPGlDFlTBnfhPgiSywCcZEPOcVFNnGRg8khLrKJRT6ML7KJv34AJB47CMi5UFsAAAAASUVORK5CYII="}, {"char": "S", "kind": "upper", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACsAAAAoCAAAAABColyyAAAAuUlEQVQ4EY3BgXGDMADAQGn/oVUDNkmblPO/8T+JN8YDiRfjicTNeCLEYjwSYjIeCcTFeCYQJ+OZDHEwDnKL32SIwUD+iHcyBJgsIVO8yCGQJQ6yxCKHkEtMssQkp+QSiywxyUlO8SJLnOQih3gnUxxkkiF+k6/kjxjkG9kn+2Sfsc3YZmwzthnbjG3GNmObsc3YZmwzthnbjG3GN8Ynk1PcZIibnJIpbjLETS4mp7jJIRa5GB9kiA8/HAZDC0SbYQ4AAAAASUVORK5CYII="}, {"char": "T", "kind": "upper", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAApCAAAAABmPOQpAAAAvElEQVQ4EY3BAZKCMADAwOT/j86hIAe0jt015CK+MkDuYsZ4kUE8GAcZxYXxTwZxMq5kEAfjQR5iZwzkIV6MCbmLjTEnVwHGjcwFxov8EoYsyeQiZuTFALmJKeNNHuLJ+JBBXBj/ZCZ2xpV8EyaLZJksM/ktNsYXcoidMSdvcTLmZBMXxpRA3BgzAnFnTEgMjFXGKmOVscpYZawyVhkDgRjIIT5kEyfZySFOsomTvJm8xUk28SE7YyCbePoDyUFHCD2l7bUAAAAASUVORK5CYII="}, {"char": "U", "kind": "upper", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAApCAAAAABmPOQpAAAAwUlEQVQ4EY3BAZKCMADAwOT/j84VUaRnGdg11gTizPglLzExZvIRM+NEDvGfcZBD/DLe5BArxk4+Ys14kUOsGYN8xQUD5CQuGCBfccVATuKKITfixZBbMZg8EZg8EvJUxi3ZZNyTIZOH5DF5TB4zHpDBuCcbY0F+ZbxJgFwIYycQyFpgvMgmZC0wdrJJlgKMnWySlRiMnQwhXzExJrKJBWMiQ6wYExlixZgIxJIxEYglYyLEmjERYs2YSFwwJhIX/gDA404HO0sN5QAAAABJRU5ErkJggg=="}, {"char": "V", "kind": "upper", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAnCAAAAABcNoVZAAAA0klEQVQ4EY3BCXKDMADAQOn/j1YhHMFgOtk1BhIvjCshXhhXQrwwLmQRc8aXrGLOOMlHzBkH2cWUcZBDzBg7+YoJYyNX8WR8yCCejJXcxZ2xkKe4MRayCeQUAwNkFTs5xIWBLOJKNvFlCMSd7GJnQszIIVZmvJKvTH4kPzP5kfEfOYTxRk6xMGbkKzbGnVzEyRjJRVwYByGQUwyMjaxCDjEyNrIK2cSdsZNFyEc8GDtZhKziyTgYC1nEhDESiBljJMSUMRJiyhhJzBkj44UxMl78AWjxVgQ4MuACAAAAAElFTkSuQmCC"}, {"char": "W", "kind": "upper", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAApCAAAAABmPOQpAAAApElEQVQ4EY3BAWKCABDAsPb/j+5gKqAgXmK8kQuxMt7JWayMf3IjVob8FAtjJT8Exhv5Ioxr8sm4IzvjjuyMO7Iz7sjOuCEHxldylPGNHATGNTmIhXFJNvFgXJCn2Bkf5CXemMRCfpExGTMZMqaMKWPKmDKmjCljypgypowpY8qYMqaMKeNMiBN5ihdZxYs8yFNsZBEb+Weyip0sYiOrjBOBOPkDlaQ7DWP9lDkAAAAASUVORK5CYII="}, {"char": "X", "kind": "upper", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAmCAAAAACXalb8AAAAt0lEQVQ4EY3BgY2DMADAQHv/of1AyEtVScqd8YtxMfYkBmNL4mbsCHEzNoSYjCU5xGSsyCkmY0EuMRmP5BaT8UyGmIwFGeJmrMgQg7EklxiMNRniZGzIEAdjQ6bAWJBPmbwkr8lr8poh3+KbgXyKR8ZB/sWKcZEhloxBTrFm3OQUS8Ykl1gwQAjkFo8MBAK5xSNDTiFDPDPkFHKJBQM5hJxixUAgEIg1YxJiw7gJsWMMEnvGYPzwBywgSwWlAcHIAAAAAElFTkSuQmCC"}, {"char": "Y", "kind": "upper", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACsAAAApCAAAAACJ/o8XAAAAzElEQVQ4EY3BAXKcMADAQOn/j1bBxMw1Phx2jZXxjbGS+MJYCMTK+EWGWBj/k0ssjE8yxcL4ILdYGDf5EAvjh3yKlXGRjTgZJ/lbxkFeyEDeCEPeCIxB9gKMHbnEwdiRIU7GjpxiMDZkiMHkLXlP3jM2BGIynskhJuOZHGIynskhJuOZHGIynskhJmNDICZjQyAmY0MgJmNDiJuxIcTN2JG4GTsSN2NH4mZ8IcQgMZkMcZNDDBIyJD/iJoe4GHIxGeImp5jkYizkFL/9A3RpUwYsk2mdAAAAAElFTkSuQmCC"}, {"char": "Z", "kind": "upper", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAApCAAAAABmPOQpAAAArUlEQVQ4EY3BQZZFUBTAwGT/i077NAfP4FYZn2QTd8ZKdvFgvMkhnowX2cWb8SS7WBhPsouF8SCHWBh3coiVcSeHWBkbIX7kECsD+Ykf2cXK5BQgh1jIt1iYfIsX40dW8WTcyU08GAs5xY3xRS7xz2RIxmTMZMiYMqaMKWPKmDKmjCljypgypowpY8qYMqaMDxILOcVJNnGSg/yLi2ziIjuTXVxkExfZGQvZxNsfvPhBCLojLt0AAAAASUVORK5CYII="}, {"char": "o", "kind": "lower", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAhCAAAAACKb2ZEAAAApElEQVQ4EY3BBwKCQADAsPb/j67gMRRlJMYjgvGATIwPchAzmRkbuWQMcsd4k1vGRDaxkAMDZBVf5IOBLOJIdoas4odsTFbxSzYmQ/wlKxnihKxkEudkJcQVWclj8pixkBvGQogD+WAsZBI7+ZIxyC6Qb4ExyIWYGG9yKgbjTf6KnTGTXfxnzGSIc8ZEZnHJmAjEDQME4o4BEvcMJB4wMJ4wjEdebbQ3FGoa4cAAAAAASUVORK5CYII="}, {"char": "p", "kind": "lower", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAmCAAAAACXalb8AAAArUlEQVQ4EY3BgW3CABDAQHv/oV3yFYJAgv7OeJB/8YMB8hT3DORN3DHkJG6YnMUN+RLX5EtckxEPMuKajHiQEdfkEENGXJJDDBlxSQ4x5IfkEEPuBMghhlyKIYcY8i2e5BBDPsQbE4ghJ3FiAjHkJT6ZQAx5iU8mSyZLJksmEAsmEAsmEAsmEAsmEAsmEAsmEAsmEAuGEAuGEAuGEAuGEAsGEgsGEgsGEgsGGAt/F/1KBBNiF0AAAAAASUVORK5CYII="}, {"char": "q", "kind": "lower", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAkCAAAAADaovf3AAAAvUlEQVQ4EY3BAY4iQQzAQPv/j/bt0CAyhJOoMi5yE18YyBfxyeQ/4s7kKR7kJW5MLvEmR9yYXGKQIyaTSwxyxGRyiUGOmEwe4k2OmAzkIV7kiMkAOeKQIybjIk/xR46YjCd5SY6YjEmmmIxFnmIyNjliMjY5YjI2OWIyNjliMvmR/Ex+ZmyyhbHJTTwYm7zFi7HJS7wZmzzFYGzyEDfGJpe4Mzb5Ex+MTSA+GZsQi7EJsRibxGZsEpuxGV/8A0GRTQRvE35hAAAAAElFTkSuQmCC"}, {"char": "r", "kind": "lower", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAATCAAAAADD3cDiAAAAa0lEQVQoFY3BgW3DMBDAQHL/oVkrgr9JgVS+MzbjwHiRODAWIQ6MRYgD4yIQBwayxIEhL3FgssUbgfgkI4bcYsiIIW9ikxFDPsQiI25yC1kC5FdscouLXAL5R2xySb6LISTfxB/yVPKYyUM/8JIkA6eHvAUAAAAASUVORK5CYII="}, {"char": "s", "kind": "lower", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAWCAAAAACTEFFRAAAAfklEQVQoFY3BgY2DMADAQHv/of1KGgpfQcSd8ci4Mp4ZF8YziZOxIfFlbAhxMHaEWIwtIT6MLYGYjD2BGIxBTnElQ4CB/IgLGQKTG3GSIWSJSZY4yJR8xCJLHGSSKb5kiUUmmeJCPmKQRYb4Rw4hB4H4JTfkRnJDXpPXTF76A45sKQpx7KYMAAAAAElFTkSuQmCC"}, {"char": "t", "kind": "lower", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAdCAAAAAD516GSAAAAk0lEQVQ4EY3BiWGDMADAQGn/oVUCecB2Gu4M5CF+MOQivjA2MoqJsZNJXBkvMokT40Mm8WZcyCiejIGMYmfM5CoejCU5i42xJmcBxkH+FRggv4XJWQzkKUNOYknI2MhFrBgHGcTAeJNJfBgXMoudgdyR3Ca3mdxkfCOHOBhfyC5ejDV5iA9jSTZxZqwIxJWxIMToDxHrNwTc2/rUAAAAAElFTkSuQmCC"}, {"char": "u", "kind": "lower", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAoCAAAAACtYDeMAAAAtElEQVQ4EY3BAWKCQBDAwOT/j06hFXX1KMwYC7KLwfggDzEZ7+QQn4wXOcQ34yCHWDEe5BBLxi95ijVjJ09xwtjIS5wwQF7ijIG8iTMG8i4OsosHQy7FxuSOwOSWkLsyLsifjEuyy7hBNiY3yW1ym3FNdsY12Rn/kDfGJCcyJlkLY5KlwJhkJcCYZCE2xiRf4pcxySYWjEkgVoxJIFaMSYglYxJiyZgk1oxJYs2YjBPGZJz4AZeuRwimsV9XAAAAAElFTkSuQmCC"}, {"char": "v", "kind": "lower", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAmCAAAAACXalb8AAAAxElEQVQ4EY3BAZKCMADAwOT/j86BVqFQbtw1zoR4YJwIxAPjIJt4YBxkEw+ML3mJNeND3mLNGOQjlow3OcSK8SYnsWC8yCTujJ1cxI2xkbu4MECGABliZoDsYpAhzgxkFwcZ4mDIJi5kiMGEWJGP2JnxSL7C5EfyM5MfGf+RjzAeyRA7Y02GGIwbOcSXMZOTODFm8hUTYyZDXBgzeYsrYyYvcWPMZBd3xkw2sWDMBGLFmAmxZMyEWDJmEmvGTGLNmBkP/gAtVk4E/v2cywAAAABJRU5ErkJggg=="}, {"char": "w", "kind": "lower", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAWCAAAAACTEFFRAAAAbklEQVQoFY3BCW7DMADAMOn/j9Y2o12cw0ZI40TuYjAm8iQG40KuYjA+ZCUGA9mLwfgjewHGmSxkrMiZsSMHY0cOxo4cjA2ZGBsyMZZklrEik8B4JpP4ZTyQWQzGlUzin3GQr7gzQK7izuQlee0HykQjCXe3LkIAAAAASUVORK5CYII="}, {"char": "x", "kind": "lower", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAmCAAAAACXalb8AAAAsUlEQVQ4EY3BCU4DMQDAQPv/jzY0B0KQbDtjvGFMxjOJyXgksRgPBGIx7gRiM27kJTbjQobYjDOZYjPOZIrNuJApFuNGhliMKxliMu5kiMF4IEO8GHeyBRg38lsYR/KPyYfkY/Ixk7P4w5B/4sAA+S3OjG/yI26MQaa4MiZ5iTtjkilujEWWODM2WeLI2GSJI2OTKc6MTYa4MDZ5iRtjE4g7YxGIB8Yi8ciYJJ4Zg8QbXzdfRgWqxFj7AAAAAElFTkSuQmCC"}, {"char": "y", "kind": "lower", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAnCAAAAABcNoVZAAAAsklEQVQ4EY3BAUKDMADAwOT/j46wtTrBVu6MO+MPxo0Qd8aVHOLGuJBT3Bi/yVtcGb/IEFfGJ5niyvgh3+LGmORD3Bgv8i/jIA8YIA9kyBNh8kRg8kRg7MhbgLEjL3EwduQUJ2NDXuJk8pA8ZizJp4w1OcRgrMkhBmNNDjEYa3KIwViTQwzGmkBMxppATMaGEJOxIcRkbAgxGRtCTMaOxGTsSEzGjsRkbBmTsSUxGHvG8AXtNkkFddEQJQAAAABJRU5ErkJggg=="}, {"char": "z", "kind": "lower", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAWCAAAAACTEFFRAAAAcklEQVQoFY3BAW6EQBDAsOT/j07LclVZhpOwjSdyiCtjkCV2xp0scWPsZInB2MkSg7GRUwzGRpaYjI0sMRkbWWIyQIhFTjEZcgqQjxhMnsQgX8SdybO4MQ4yxc7YyEVcGZP8iX/GI7mKXyYvyWvymslLPw0nJwVNn9qkAAAAAElFTkSuQmCC"}, {"char": "0", "kind": "char", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAWCAAAAACTEFFRAAAAfUlEQVQoFY3BgRGCABDAsHb/oavCq6DAkRiX5ClejCuyCjCuyAiMC/IRxjn5CuOUbIRxSjbCOCNbYZyQnTCOyV4Yh2SRjDCOyCJkhHFAFoGMMP7IKkBGGD9kxJOMMPZkxIuMMLbkLRYywviSj1jJCGMlO7GQtzC5J7lNbnsA6N0xA9Im1ZQAAAAASUVORK5CYII="}, {"char": "1", "kind": "char", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABwAAAAWCAAAAAD2/aMuAAAAd0lEQVQoFX3BAVLjQAAEMfX/Hz1nNmfiUAVSQ77MTw15mU8Nuc1TQ97mrSEP860hT3NryIf5ryE/zNGQY7nNl4Ycc8kxl4Ycc+Qyl4Yc85LL0JBjbmE05JhvYRpyzFtMQ455iDXyMk9ZIy/zIS23+VT+kD+0/OofRqgwBvktRggAAAAASUVORK5CYII="}, {"char": "2", "kind": "char", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAWCAAAAACTEFFRAAAAbklEQVQoFY3BAXICMRDAMPv/j3Yp3JTsNRmQjCMZjCMZjCMZjCNZZRzIEMaerAKMHVnFL+MfGeLFGGSKP8abTLEyLjLEnfEkq9gwQIbYMmSIA5MhTmSIMxniTIbYkCeTIW7kYsh3jAf5gnGRD34AwBwjCSOJJ4IAAAAASUVORK5CYII="}, {"char": "3", "kind": "char", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAWCAAAAACTEFFRAAAAa0lEQVQoFY3BAQoCMBDAsPb/j66iKJvbgYnxJH8wkFMcTH7FlckmJiarGJmsYmSyipHJKkYmqxiZrGJksomJIbu4M0BO8ct4kUPsjIV8xMFYyUtcGF/yFlfGm3zEnQGyiIHJJiayi5FsYvYAOEApApDz+YwAAAAASUVORK5CYII="}, {"char": "4", "kind": "char", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACQAAAAWCAAAAACN2WHiAAAAdElEQVQoFX3BAZZFMADAwOT+h85Sto9+zBi/ZIqN8UCmAOOXXIWxkkXGnazCuJJVgHEhi9gZk9zFyTjJXUzGIKuYjI08iH8G8ixOJlMc5BAH2cRKhhiMR3KIjfFChgDjlewC453swvggu4wPMhgfZDA+yPAHQPkqBIMgykwAAAAASUVORK5CYII="}, {"char": "5", "kind": "char", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACsAAAAXCAAAAAC3junKAAAAhUlEQVQoFY3BARKCMADAsPb/j64bHgiIOxMDZIgnMsTGkJM4k48wuYiDXGTyEY9kI2+xIpNsYkkmkyGWZDIZYkkmkyGWZDIZYk0GkyGWZDIZYkkmkykWZGPypwz5SxggEMhvAcaZ3MXBuJC72BlXchM740auYmd8kbPYGQ/kEAfjmbzF4QXmRjAL/+159QAAAABJRU5ErkJggg=="}, {"char": "6", "kind": "char", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAWCAAAAACTEFFRAAAAhklEQVQoFX3BAZKCQBDAwOT/j87tCkrhjXQbP8hNGDO5C2MmXzJGsgVyyhjJEoscMkayxCInYyRLbHIwRrLEJgdjJEu8yIsxkiUOshkjWeIgmzGRLU6yGBPZ4iSLMZEt3gSMibzEScAYyCHeBOMfeYsPMb7JR3yIcSM3cZFHcZFHcTF5EJc/ZgQsDj6lDxcAAAAASUVORK5CYII="}, {"char": "7", "kind": "char", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAaCAAAAADk0pEqAAAAc0lEQVQ4EY3BAUICQAzAsPb/j66CiDtAWGJMMsVkTDLFZEwyxWQMcojJ+COHOBh3coiT8UsO8cC4kUM8Mn7IIZ4YV3KIZ8aFTPGKgfwjJpMlWZOtZIh35C7ek5v4RK7iM7mIBfkWGwKxIhArArEixI4QO19suyUDvuPstwAAAABJRU5ErkJggg=="}, {"char": "8", "kind": "char", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACsAAAATCAAAAAAsH6vcAAAAV0lEQVQoFY3BQRLCMBDAMPv/jzaFaZnksBDJeAjEDwbIV8wMWcTMZBUz2cXMZBUz4yKPmBk3eYuZcZFHzAxZxMxkFTPZxUx2MZNdzORYck7OmZwy/pOPF0rjGwWrQMbCAAAAAElFTkSuQmCC"}, {"char": "9", "kind": "char", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACsAAAAWCAAAAAB80jpvAAAAhUlEQVQoFX3BAWKDMBADMPn/j/YSoHTrjkop8Vs9ScVf9SCND/UgjU81i7eKrWZxK2KpWdyKWGoWL7XEUrO41BZLzeJSWyw1i1MdYqtRnOoQW43iUKfYahSHOsVWo9jqEluNYqtLHGoSS73EqQZB3eJS/wV1i1t9CvUWzxrqLb5I/RZf/ABHVyoD59+lyQAAAABJRU5ErkJggg=="}, {"char": "!", "kind": "char", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAdCAAAAAD516GSAAAAiUlEQVQ4EY3BAZKCQBDAwOT/j855LCBWMUq38ZDGQxrPiPGIZPwmEMaVTMI4yBeBcZBRvBg7mcTG2Mlb3DAWOcUtYyOnuGe8yEXcM0Cu4p4hH2Jg8ikG8pg8ZrIJ+c64EIiB8SYvMTB2ssTA2MkSA2ORJSbGIktMjEWWmBg72cTEOMi/mBgnIWZ/e8czByo3MjUAAAAASUVORK5CYII="}, {"char": "?", "kind": "char", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAZCAAAAABiRuOEAAAAj0lEQVQ4EY3BiWECMQDAMHv/oV1Icn9pkUxe4n+yxH/kW8nX5GvGi5zFk2AssoknwdjIEk+CsZElbuTN2MkUVzIYO5niQiZjJ0ucyGIcZIoTWYyDLHGQxTiRJXayGGcyxUGGjAuZ4iAvYVzJFHfGjUxxYzzIEFfGkwxxYfxK3uLE+ECG2BifyRCD8TeBePsBoB4uDcGbIDYAAAAASUVORK5CYII="}, {"char": ",", "kind": "char", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABkAAAAoCAAAAAAupA63AAAAoUlEQVQ4EXXBAW7DMBDAMOn/j9YcJ1l9BUoamxCD8RDiYLxkiZfxIUvcjIMssRknWeJinOQSizHIJcAYZAuMSbYwJtnCmOSWMcktY5JbxiQPY5KHMcnDmORhPGSSX+QX+SF5xSSvmOQVk7xiMtnii8kWX0xuMRmyxWTIFpOBbDEYIJcYDJAtTsYilzgZmyxxMG6yxIfxEoh/xodAPIyTELc/XA1CCNCOrFkAAAAASUVORK5CYII="}, {"char": ".", "kind": "char", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABkAAAAWCAAAAAAQ1GhqAAAAYUlEQVQoFXXBwRGEMBDAMLv/on0Qckz2gWQsEpPxEIiD8ScQL+Mll9iMg1xiMQ5yi5txkltcjJMsAcYgS2AM8ghjkiWMSZYwJnlkTPLImGQzJtmMSTZjks2YZJMv8kW+/AD7mSEJhUEAKAAAAABJRU5ErkJggg=="}, {"char": "'", "kind": "char", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAKCAAAAACLAsG0AAAAK0lEQVQIHXXBsQEAMAjDMPv/o9MyByQjEIqMUGSEIiMU+UIz7Aw7OchBDg+k+QgE0LzLUgAAAABJRU5ErkJggg=="}, {"char": "\"", "kind": "char", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAXCAAAAAA0StDxAAAASUlEQVQoFXXBwQEDIQzAMHv/od0eT0IkE2KSTwzyiUGOuMkRNxOIwXgzeZKFLGRhvBlvspCFLIw3480EYpAjbnLEzeQvbiYQww+7ORYIBe3ZbQAAAABJRU5ErkJggg=="}, {"char": ":", "kind": "char", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABkAAAAiCAAAAACPPy3RAAAAfUlEQVQoFXXBgXHDMBDAMHL/oVlH8qX+ugKMxfjDWIQYjJsQD8aXEF/GL4G4GQ9yicV4ko+4GE+yBBiDLIExyBIYg2xhTLKEMcmWMcmWMcmWMcmWMcmWMcnNmOQmJ3IiBxkHxoEcJAfJQcaBcWAC8SYf8SZLvJhc4sWE+McPSYU0BYs3uxoAAAAASUVORK5CYII="}, {"char": ";", "kind": "char", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABkAAAAWCAAAAAAQ1GhqAAAAdklEQVQoFXXBsWHDMAAEMdz+Q38Uii5cGGi+ZF7Nt8zRPDIfMY/mEfMRQ/Mv5oqh+RfmitEcYV5hmiOPecU0Rx7zCmteYV5hzSvMK6y5whxhzRXmCGuuMEdYc4U5wporzJFHc4U58miuMEcezSvXyCO/5Jf88gdoKzMIWHDTNQAAAABJRU5ErkJggg=="}, {"char": "(", "kind": "char", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABIAAAAoCAAAAADWRPVAAAAAi0lEQVQoFWXBAUKAMBDAsPb/j66wG0MlMW7yMkB+M5A/DNliMWSJzWSJh4w4ZMQhIw4ZccgSL1niJUu8ZMRhssTDkCU2A9niZoAcgXGRVyb/yId8yId8yIhDRhwy4pARh4w4TJZ4mCzxMOQWD0OW2AzkFpsBcothXOQSw1gEYjGGQNyMhxAX4xACfgDwAjcJJLxqUwAAAABJRU5ErkJggg=="}, {"char": ")", "kind": "char", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABIAAAAnCAAAAAAnEkeVAAAAiklEQVQoFWXBAXKEMBDAMPv/j3bZhHB0kOQRm7zEkLe4mLwFxiK3MDa5ZRyyZDxkZPzIMH5kGA9ZjIcsxkMW4yGLcciScZMtY8gRhrwE8k+AfMiHfMiHfBiHbMYhm3HIZhyyZByyZByyZBwywjhkhHGTERg3GYGxyQgwFhlxMYaMGMZFIG7GReLxBxNHNw82QOyMAAAAAElFTkSuQmCC"}, {"char": "[", "kind": "char", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAwAAAAJCAAAAAAj05KIAAAAKklEQVQIHU3BgQmAQAADsdz+Q1cRX0ya3ObW8hjyGnKMHCPHyE/Lp5HXBcQSCgRFNH8mAAAAAElFTkSuQmCC"}, {"char": "]", "kind": "char", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAwAAAAJCAAAAAAj05KIAAAAKklEQVQIHU3BiQ2AAAADIW7/oWv8otDcGg05TUMua+TRyKPJKz/5LK9xAB6rCwWyJ67VAAAAAElFTkSuQmCC"}, {"char": "+", "kind": "char", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABkAAAAWCAAAAAAQ1GhqAAAAgElEQVQoFXXByXHEMAAEMXT+QY8passPH0DzrdF8NFcmy3w0VybLfDRXJot5NVcmi3k1VyaLeTVXJpN5NVcmk3k1j5hM5tU8YjKZV/OIycRczSMmE3M1j5hMzNUcOZaJuZojxzJhHs2RY1mOeTTksSyPORr5YY4mv42Wv+U/+c8XlAZIBFWOpakAAAAASUVORK5CYII="}, {"char": "-", "kind": "char", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAWCAAAAAD/FgNUAAAAaklEQVQoFXXBwREDIRADMLn/oh04yOwLKXWFGqkr1EhdoUbqCjVSV6iROoIaqSMoobbUEVQstaSOoLHVkjqCxlZL6ggqllpSR1BBbalPLDVSn1hqpLbYaqSW+NRIiatGKv5qxEM8xEM8/ADzvyoFnNFPIgAAAABJRU5ErkJggg=="}, {"char": "/", "kind": "char", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABsAAAApCAAAAADhDQ0vAAAAl0lEQVQ4EXXBgY3EIADAsGT/ofPA9aUWhG28CMQ/400gHsaHDLEYXzLEZGxkiMHYyBRg7GQKjJ0sYexkCeMgS8ZBloyDLBkH+TEO8mMc5MfkRu7kTu5MLjKujCu5kzu5kzv5iBd5xEEecTBZ4mCyxMFkiYMhS+wMWWJnyBI7A5liZ4BMsTFAptgYkwzxZSwyxIfxkCFe/gBbkjsMoU59igAAAABJRU5ErkJggg=="}, {"char": "=", "kind": "char", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABkAAAAWCAAAAAAQ1GhqAAAAZUlEQVQoFXXBwUHDQADEQKn/ooUdn1keZMb4ZfxhvIQY4yXEGC8hxngJMcYhEGMcAjHGIRBjHAIxxiEQYxwCMcZDLjHGQy4xxkMuMcaH3GKMm3zEGDf5iDFAjhiTiZFv5BuT//0ALyYnBIqdVmoAAAAASUVORK5CYII="}, {"char": "_", "kind": "char", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAFCAAAAAAWUiFkAAAANUlEQVQIHWXBwRHAMAgEsd3+i74wtuERJCNHaFLCkCPyhCYlDLnkCUNKaHIZFinhz7AIhOUD+EQMA9Pz2dAAAAAASUVORK5CYII="}];
+const statusEl = document.getElementById('status');
+const resultEl = document.getElementById('result');
+const setStatus = t => statusEl.textContent = t;
+
+// ---------- テンプレート読み込み ----------
+const templateImgs = [];
+function loadTemplates() {
+  return Promise.all(TEMPLATES.map(t => new Promise(res => {
+    const img = new Image();
+    img.onload = () => { templateImgs.push({ char: t.char, img }); res(); };
+    img.src = t.img;
+  })));
+}
+// テンプレートを指定の高さにスケールしたインク配列(0/1)にする
+function scaledInk(img, H) {
+  const w = Math.max(1, Math.round(img.naturalWidth * H / img.naturalHeight));
+  const c = document.createElement('canvas'); c.width = w; c.height = H;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, H);
+  ctx.drawImage(img, 0, 0, w, H);
+  const d = ctx.getImageData(0, 0, w, H).data;
+  const ink = new Uint8Array(w * H);
+  for (let i = 0; i < w * H; i++) ink[i] = d[i * 4] < 192 ? 1 : 0;
+  return { ink, w };
+}
+
+// ---------- 画像処理 ----------
+function otsu(gray) {
+  const hist = new Array(256).fill(0);
+  for (const v of gray) hist[v]++;
+  const total = gray.length;
+  let sum = 0; for (let i = 0; i < 256; i++) sum += i * hist[i];
+  let sumB = 0, wB = 0, max = 0, thr = 127;
+  for (let i = 0; i < 256; i++) {
+    wB += hist[i]; if (!wB) continue;
+    const wF = total - wB; if (!wF) break;
+    sumB += i * hist[i];
+    const mB = sumB / wB, mF = (sum - sumB) / wF;
+    const between = wB * wF * (mB - mF) * (mB - mF);
+    if (between > max) { max = between; thr = i; }
+  }
+  return thr;
+}
+
+function recognize(imageData) {
+  const W = imageData.width, H = imageData.height, d = imageData.data;
+  const gray = new Uint8Array(W * H);
+  let mean = 0;
+  for (let i = 0; i < W * H; i++) {
+    const v = (d[i * 4] * 299 + d[i * 4 + 1] * 587 + d[i * 4 + 2] * 114) / 1000;
+    gray[i] = v; mean += v;
+  }
+  mean /= (W * H);
+  const thr = otsu(gray);
+  const invert = mean < 127;
+  const ink = new Uint8Array(W * H);
+  for (let i = 0; i < W * H; i++) ink[i] = invert ? (gray[i] > thr ? 1 : 0) : (gray[i] <= thr ? 1 : 0);
+
+  // 行バンド検出
+  const rowsum = new Array(H).fill(0);
+  for (let y = 0; y < H; y++) { let s = 0; for (let x = 0; x < W; x++) s += ink[y * W + x]; rowsum[y] = s; }
+  let bands = [], inL = false, start = 0;
+  for (let y = 0; y < H; y++) {
+    if (rowsum[y] > 0 && !inL) { start = y; inL = true; }
+    else if (rowsum[y] === 0 && inL) { bands.push([start, y]); inL = false; }
+  }
+  if (inL) bands.push([start, H]);
+  bands = bands.filter(([a, b]) => b - a >= 3);
+  const merged = [];
+  for (const band of bands) {
+    if (merged.length) {
+      const [pa, pb] = merged[merged.length - 1];
+      const gap = band[0] - pb, hp = pb - pa, hc = band[1] - band[0];
+      if (Math.min(hp, hc) <= 0.45 * Math.max(hp, hc) && gap <= 0.75 * Math.max(hp, hc)) {
+        merged[merged.length - 1] = [pa, band[1]]; continue;
+      }
+    }
+    merged.push(band);
+  }
+  bands = merged.filter(([a, b]) => b - a >= 6);
+
+  const outLines = [];
+  for (const [y0, y1] of bands) {
+    let h = y1 - y0;
+    // 大きすぎる行は縮小して処理を軽くする
+    let scale = 1;
+    if (h > 72) scale = 72 / h;
+    const lh = Math.round(h * scale);
+    const lw = Math.round(W * scale);
+    const strip = new Uint8Array(lw * lh);
+    for (let y = 0; y < lh; y++) for (let x = 0; x < lw; x++) {
+      strip[y * lw + x] = ink[Math.min(H - 1, y0 + Math.floor(y / scale)) * W + Math.min(W - 1, Math.floor(x / scale))];
+    }
+    const temps = templateImgs.map(t => ({ char: t.char, ...scaledInk(t.img, lh) }));
+    // 単語分割
+    const colsum = new Array(lw).fill(0);
+    for (let x = 0; x < lw; x++) { let s = 0; for (let y = 0; y < lh; y++) s += strip[y * lw + x]; colsum[x] = s; }
+    const gapLimit = Math.max(3, Math.floor(lh * 0.35));
+    const words = []; let inW = false, s = 0, gap = 0;
+    for (let x = 0; x < lw; x++) {
+      if (colsum[x] > 0) { if (!inW) { s = x; inW = true; } gap = 0; }
+      else if (inW) { gap++; if (gap > gapLimit) { words.push([s, x - gap]); inW = false; } }
+    }
+    if (inW) words.push([s, lw]);
+    const decoded = [];
+    for (const [a, b] of words) {
+      if (b - a < 2) continue;
+      const wInk = new Uint8Array((b - a) * lh);
+      for (let y = 0; y < lh; y++) for (let x = 0; x < b - a; x++) wInk[y * (b - a) + x] = strip[y * lw + a + x];
+      const txt = decodeWord(wInk, b - a, lh, temps);
+      if (txt) decoded.push(txt);
+    }
+    if (decoded.length) outLines.push(decoded.join(' '));
+  }
+  return outLines.join('\n');
+}
+
+function decodeWord(wordInk, W0, H, temps) {
+  const PAD = 3, W = W0 + PAD;
+  const ink = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W0; x++) ink[y * W + x] = wordInk[y * W0 + x];
+  const NEG = -1e9;
+  const dp = new Float64Array(W + 1).fill(NEG); dp[0] = 0;
+  const back = new Array(W + 1).fill(null);
+  const colInk = new Array(W).fill(0);
+  for (let x = 0; x < W; x++) { let s = 0; for (let y = 0; y < H; y++) s += ink[y * W + x]; colInk[x] = s; }
+  for (let x = 0; x <= W; x++) {
+    if (dp[x] === NEG) continue;
+    for (let g = 1; g <= 4 && x + g <= W; g++) {
+      let s = 0; for (let k = x; k < x + g; k++) s += colInk[k];
+      if (s <= 0.2 * H && dp[x] - 0.03 * g > dp[x + g]) { dp[x + g] = dp[x] - 0.03 * g; back[x + g] = [x, '']; }
+    }
+    for (const t of temps) {
+      const tw = t.w; if (x + tw > W) continue;
+      let inter = 0, union = 0;
+      for (let y = 0; y < H; y++) {
+        const ro = y * W + x, rt = y * tw;
+        for (let k = 0; k < tw; k++) {
+          const a = ink[ro + k], b = t.ink[rt + k];
+          if (a & b) inter++; if (a | b) union++;
+        }
+      }
+      const iou = union ? inter / union : 0;
+      if (iou >= 0.32) {
+        const score = dp[x] + iou - 0.32;
+        if (score > dp[x + tw]) { dp[x + tw] = score; back[x + tw] = [x, t.char]; }
+      }
+    }
+  }
+  let end = W;
+  if (dp[end] === NEG) { let best = NEG; for (let i = 0; i <= W; i++) if (dp[i] > best) { best = dp[i]; end = i; } }
+  const chars = []; let x = end;
+  while (x > 0 && back[x]) { const [px, ch] = back[x]; if (ch) chars.push(ch); x = px; }
+  return chars.reverse().join('');
+}
+
+// ---------- UI ----------
+const video = document.getElementById('cam');
+const shot = document.getElementById('shot');
+const btnSnap = document.getElementById('btnSnap');
+let stream = null;
+
+document.getElementById('btnCam').onclick = async () => {
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+    video.srcObject = stream; video.style.display = 'block';
+    await video.play();
+    btnSnap.disabled = false;
+    setStatus('カメラ起動中。文字に合わせて「撮影して翻訳」を押してください。');
+  } catch (e) { setStatus('カメラを開けませんでした: ' + e.message); }
+};
+
+function processCanvas(canvas) {
+  setStatus('読み取り中…');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  setTimeout(() => {
+    try {
+      const txt = recognize(data);
+      resultEl.textContent = txt || '（読み取れませんでした。文字が大きく写るように撮り直してみてください）';
+      document.getElementById('btnCopy').disabled = !txt;
+      setStatus('完了');
+    } catch (e) { setStatus('エラー: ' + e.message); }
+  }, 30);
+}
+
+btnSnap.onclick = () => {
+  if (!stream) return;
+  shot.width = video.videoWidth; shot.height = video.videoHeight;
+  shot.getContext('2d').drawImage(video, 0, 0);
+  shot.style.display = 'block';
+  processCanvas(shot);
+};
+
+const fileInput = document.getElementById('file');
+document.getElementById('btnFile').onclick = () => fileInput.click();
+fileInput.onchange = () => {
+  const f = fileInput.files[0]; if (!f) return;
+  const img = new Image();
+  img.onload = () => {
+    const maxW = 1400, scale = Math.min(1, maxW / img.naturalWidth);
+    shot.width = Math.round(img.naturalWidth * scale);
+    shot.height = Math.round(img.naturalHeight * scale);
+    shot.getContext('2d').drawImage(img, 0, 0, shot.width, shot.height);
+    shot.style.display = 'block';
+    processCanvas(shot);
+    URL.revokeObjectURL(img.src);
+  };
+  img.src = URL.createObjectURL(f);
+};
+
+document.getElementById('btnCopy').onclick = async () => {
+  try { await navigator.clipboard.writeText(resultEl.textContent); setStatus('コピーしました'); } catch (e) { setStatus('コピーできませんでした'); }
+};
+
+loadTemplates().then(() => setStatus('準備完了。カメラか写真で文字を読み取れます。'));
+</script>
+</body>
+</html>
