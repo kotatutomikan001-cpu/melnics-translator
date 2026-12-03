@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>メルニクス語カメラ翻訳 v4</title>
+<title>メルニクス語カメラ翻訳 v5</title>
 <style>
   :root { color-scheme: dark; }
   body { margin: 0; font-family: sans-serif; background: #10131a; color: #e8eaf2; }
@@ -37,7 +37,7 @@
 </head>
 <body>
 <header>
-  <h1>メルニクス語カメラ翻訳 v4</h1>
+  <h1>メルニクス語カメラ翻訳 v5</h1>
   <div class="sub">テイルズ オブ エターニアのメルニクス語を、カメラで撮って英字に読み替えます。書体モードを切り替えて、対訳表の書体とゲーム本編の書体の両方に対応。辞書補正と、あなたの訂正を覚える学習つき。</div>
 </header>
 <main>
@@ -55,12 +55,14 @@
   <div class="note">写真が表示されたら、文字の部分をドラッグで囲んで「選択範囲で読み直す」を押すと、その範囲だけを読みます（範囲を選んでいないときは全体）。モニター撮影の写真は、文字の部分だけを囲むのがおすすめです。</div>
   <div class="row">
     <button id="btnCam">カメラを起動</button>
-    <button id="btnSnap" class="secondary" disabled>撮影して翻訳</button>
+    <button id="btnSnap" class="secondary">撮影して翻訳</button>
   </div>
   <div class="row">
     <button id="btnFile" class="secondary">写真を選んで翻訳</button>
     <input type="file" id="file" accept="image/*" style="display:none">
+    <input type="file" id="fileCam" accept="image/*" capture="environment" style="display:none">
   </div>
+  <div class="note">撮影のコツ：「撮影して翻訳」を押すと標準カメラが開き、高解像度で撮れます。いちばん正確なのは、標準カメラで撮った写真を「写真を選んで翻訳」で選ぶ方法です。文字が大きく、ピントが合っているほど正確に読めます。</div>
   <div id="status"></div>
   <div id="result">（ここに結果が出ます）</div>
   <div id="rawResult"></div>
@@ -75,7 +77,7 @@
   <div class="note">
     使い方のコツ：文字だけが大きく写るように撮ると精度が上がります。一覧表を撮る時は、枠線が入っても大丈夫です（罫線は自動で除去します）。<br>
     読み間違いがあったら、下の「文字ごとの訂正」で正しい文字に直して「訂正を覚える」を押してください。その文字の形を型として保存し、次から優先的に照合します（この端末の中だけに保存されます）。<br>
-    ゲーム本編の書体（横線で全部繋がる筆記体風）は「ゲーム書体」モードで読み取れます。機械学習モデルを内蔵しているため、このファイル自体が大きい（約17MB）ですが、読み取りは端末の中だけで行われます。ゲーム書体モードの初回は、モデルの準備に数秒〜十数秒かかることがあります。モニターを撮った写真などでは、読み取り時にモアレ除去の前処理も自動で試します。写真は文字の部分をドラッグで囲むと、速く・正確に読めます。
+    ゲーム本編の書体（横線で全部繋がる筆記体風）は「ゲーム書体」モードで読み取れます。機械学習モデルを内蔵しているため、このファイル自体が大きい（約17MB）ですが、読み取りは端末の中だけで行われます。ゲーム書体モードの初回は、モデルの準備に数秒〜十数秒かかることがあります。モニターを撮った写真などでは、読み取り時にモアレ除去の前処理も自動で試します。小さい・ぼけた文字には、拡大＋シャープネスの前処理も自動で試します。写真は文字の部分をドラッグで囲むと、速く・正確に読めます。
   </div>
 </main>
 <script>
@@ -84,8 +86,10 @@
  * メルニクス語 ML 読み取り器（ゲーム書体）— ml/recognize_ml.py の JavaScript 移植。
  *
  * 使い方:
- *   const rec = createMLRecognizer({ classes: [...40クラス...], classify });
+ *   const rec = createMLRecognizer({ classes: [...40クラス...], classify,
+ *                                    dictWords: [...英単語・固有名詞（任意）...] });
  *   const result = await rec.recognize(imageData, 0.4);
+ *   dictWords を渡すと、前処理バリアントの選択スコアに辞書ボーナスが入る。
  * classify(batch /*Float32Array n*48*48*, n) -> Promise<Float32Array n*40>:
  *   各スライスの log 確率を返す関数（ONNX 実行側が注入する）。
  * result: { lines: [{strip, lw, lh, words: [{text, offset, parts: [{char, x, w}]}]}],
@@ -479,13 +483,27 @@ function createMLRecognizer(opts) {
     return out;
   }
   function preprocess(imageData, factor, sigma) {
+    return preprocessEx(imageData, factor, sigma, 0, 0);
+  }
+  // バリアント前処理: リサイズ（factor）→ ぼかし（sigma）→ アンシャープ
+  // （sharpSigma でぼかした版との差分を sharpAmount 倍して加算）。
+  // 小さい・ぼけた切り出しでは縮小系バリアントが逆効果になるため、
+  // 拡大＋シャープネスで文字の輪郭を取り戻すバリアントも用意する。
+  function preprocessEx(imageData, factor, sigma, sharpSigma, sharpAmount) {
     const W = imageData.width, H = imageData.height, d = imageData.data;
     const dw = Math.max(1, Math.round(W * factor)), dh = Math.max(1, Math.round(H * factor));
     const chans = [];
     for (let c = 0; c < 4; c++) {
       const ch = new Float32Array(W * H);
       for (let i = 0; i < W * H; i++) ch[i] = d[i * 4 + c];
-      chans.push(gaussBlur(resample(ch, W, H, dw, dh), dw, dh, sigma));
+      let out = gaussBlur(resample(ch, W, H, dw, dh), dw, dh, sigma);
+      if (sharpAmount > 0) {
+        const blurred = gaussBlur(out, dw, dh, sharpSigma);
+        const sharp = new Float32Array(dw * dh);
+        for (let i = 0; i < dw * dh; i++) sharp[i] = out[i] + sharpAmount * (out[i] - blurred[i]);
+        out = sharp;
+      }
+      chans.push(out);
     }
     const out = new Uint8ClampedArray(dw * dh * 4);
     for (let i = 0; i < dw * dh; i++) for (let c = 0; c < 4; c++) out[i * 4 + c] = chans[c][i];
@@ -523,21 +541,61 @@ function createMLRecognizer(opts) {
 
   // ---------- 前処理バリアント選択（Python 版 recognize と同じ方式） ----------
   // モニター撮影のモアレは生画像だと分類を壊す（実写で「o」1文字になった）。
-  // 生で十分な信頼度（平均 log 確率）が得られなければ、縮小＋ぼかしの
-  // バリアントを試し、スコア（log 確率合計＋1文字ボーナス×文字数）最良を採る。
+  // 生で十分な信頼度（平均 log 確率）が得られなければ、前処理バリアントを
+  // 試し、スコア（log 確率合計＋1文字ボーナス×文字数＋辞書ボーナス）最良を採る。
+  // バリアント: [名前, 倍率, ぼかしσ, アンシャープσ, アンシャープ量]
+  //   soft系 = 縮小＋ぼかし（モアレ抑制）, sharp系 = 拡大＋シャープネス
+  //   （小さい・ぼけた切り出し向け。動画フレーム由来の低解像度入力対策）
   const BETA_CHAR = 1.2;
   const TAU_GOOD = -0.55;
-  const PHOTO_VARIANTS = [["soft", 0.5, 0.8], ["soft2", 0.5, 1.6], ["soft3", 0.35, 1.0]];
-  const vScore = r => r.logpSum + BETA_CHAR * r.nChars;
+  const PHOTO_VARIANTS = [
+    ["soft", 0.5, 0.8, 0, 0],
+    ["soft2", 0.5, 1.6, 0, 0],
+    ["sharp", 2.0, 0, 1.0, 1.4],
+    ["soft3", 0.35, 1.0, 0, 0],
+    ["sharp2", 3.0, 0, 1.2, 1.6],
+  ];
+  // 辞書ボーナス: 結果に辞書（英単語・固有名詞）の単語が含まれていれば
+  // 1語ごとに加点し、「Ob / Psb」のような文字化けより単語らしい結果を優先する。
+  const DICT_BONUS = 3.0;
+  const dictSet = opts.dictWords ? new Set([...opts.dictWords].map(w => String(w).toLowerCase())) : null;
+  function dictHitsOf(text) {
+    if (!dictSet) return 0;
+    let n = 0;
+    for (const w of String(text).split(/[^A-Za-z]+/)) {
+      if (w.length >= 3 && dictSet.has(w.toLowerCase())) n++;
+    }
+    return n;
+  }
+  function wordCountOf(text) {
+    return String(text).split(/[^A-Za-z]+/).filter(w => w.length > 0).length;
+  }
+  const vScore = r => r.logpSum + BETA_CHAR * r.nChars + DICT_BONUS * (r.dictHits || 0);
   const meanLp = r => r.nChars ? r.logpSum / r.nChars : -Infinity;
+  // 辞書語が1つでも取れていれば、中程度の信頼度でも「読めている」とみなす
+  // 閾値（固有名詞が読めていれば、その時点で実用上十分なことが多い）。
+  const DICT_TAU = -0.85;
   async function recognize(imageData, penalty) {
     if (penalty === undefined) penalty = 0.4;
-    const good = r => r.nChars >= 3 && meanLp(r) >= TAU_GOOD;
-    let best = await recognizeOnce(imageData, penalty);
+    // 「十分読めている」判定。
+    // - 高信頼（平均 log 確率 >= TAU_GOOD）: 原則よい。ただし辞書がある場合、
+    //   複数語あるのに辞書語が1つも無い結果は文字化けの可能性が高いので除く。
+    // - 中信頼: 辞書語が1つでもあればよい（バリアント巡回を打ち切る）。
+    const good = r => {
+      if (r.nChars < 3) return false;
+      const lp = meanLp(r);
+      if (lp >= TAU_GOOD) return !dictSet || (r.dictHits || 0) > 0 || wordCountOf(r.rawText) < 2;
+      return !!dictSet && (r.dictHits || 0) >= 1 && lp >= DICT_TAU;
+    };
+    const withHits = r => { r.dictHits = dictHitsOf(r.rawText); return r; };
+    let best = withHits(await recognizeOnce(imageData, penalty));
     let bestName = "raw";
     if (!good(best)) {
-      for (const [name, f, s] of PHOTO_VARIANTS) {
-        const r = await recognizeOnce(preprocess(imageData, f, s), penalty);
+      for (const [name, f, s, ss, sa] of PHOTO_VARIANTS) {
+        // sharp系は小さい切り出し専用。大きな画像では拡大コストが
+        // 暴れるのでスキップする（モアレ対策は soft 系が担う）。
+        if (sa > 0 && imageData.width > (name === "sharp2" ? 800 : 1600)) continue;
+        const r = withHits(await recognizeOnce(preprocessEx(imageData, f, s, ss, sa), penalty));
         if (vScore(r) > vScore(best)) { best = r; bestName = name; }
         if (good(best)) break;
       }
@@ -623,7 +681,7 @@ function ensureML() {
   mlReadyPromise = (async () => {
     await loadOrt();
     mlSession = await ort.InferenceSession.create(b64ToBytes(MODEL_B64), { executionProviders: ['wasm'] });
-    mlRecognizer = createMLRecognizer({ classes: ML_CLASSES, classify: mlClassify });
+    mlRecognizer = createMLRecognizer({ classes: ML_CLASSES, classify: mlClassify, dictWords: [...DICT_SET] });
     return mlRecognizer;
   })();
   return mlReadyPromise;
@@ -1005,11 +1063,11 @@ document.getElementById('btnClearSel').onclick = () => { selRect = null; redrawS
 
 document.getElementById('btnCam').onclick = async () => {
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 4096 }, height: { ideal: 2160 } }, audio: false });
     video.srcObject = stream; video.style.display = 'block';
     await video.play();
     btnSnap.disabled = false;
-    setStatus('カメラ起動中。文字に合わせて「撮影して翻訳」を押してください。');
+    setStatus('カメラ起動中。文字に合わせて「撮影して翻訳」を押してください（高解像度で撮り直します）。');
   } catch (e) { setStatus('カメラを開けませんでした: ' + e.message); }
 };
 
@@ -1042,22 +1100,33 @@ function processCanvas(canvas) {
   }, 30);
 }
 
-btnSnap.onclick = () => {
-  if (!stream) return;
-  shotBase.width = video.videoWidth; shotBase.height = video.videoHeight;
-  shotBase.getContext('2d').drawImage(video, 0, 0);
-  selRect = null;
-  redrawShot();
-  processCanvas(shot);
+btnSnap.onclick = async () => {
+  // 動画フレームは低解像度で文字が潰れるため、静止画の高解像度経路を優先する。
+  // (1) ImageCapture.takePhoto: 対応環境ではセンサー解像度の静止画が撮れる
+  if (stream && 'ImageCapture' in window) {
+    try {
+      const ic = new ImageCapture(stream.getVideoTracks()[0]);
+      const blob = await ic.takePhoto();
+      loadImageBlob(blob);
+      return;
+    } catch (e) { /* 取れなければ標準カメラへ */ }
+  }
+  // (2) 標準カメラ（capture=environment）でフル解像度の静止画を撮る
+  if (stream) {
+    stream.getTracks().forEach(t => t.stop());
+    stream = null;
+    video.style.display = 'none';
+  }
+  fileCamInput.click();
 };
 
 const fileInput = document.getElementById('file');
+const fileCamInput = document.getElementById('fileCam');
 document.getElementById('btnFile').onclick = () => fileInput.click();
-fileInput.onchange = () => {
-  const f = fileInput.files[0]; if (!f) return;
+function loadImageBlob(blob) {
   const img = new Image();
   img.onload = () => {
-    const maxW = 1400, scale = Math.min(1, maxW / img.naturalWidth);
+    const maxW = 3000, scale = Math.min(1, maxW / img.naturalWidth);
     shotBase.width = Math.round(img.naturalWidth * scale);
     shotBase.height = Math.round(img.naturalHeight * scale);
     shotBase.getContext('2d').drawImage(img, 0, 0, shotBase.width, shotBase.height);
@@ -1066,7 +1135,18 @@ fileInput.onchange = () => {
     processCanvas(shot);
     URL.revokeObjectURL(img.src);
   };
-  img.src = URL.createObjectURL(f);
+  img.onerror = () => setStatus('画像を読み込めませんでした');
+  img.src = URL.createObjectURL(blob);
+}
+fileInput.onchange = () => {
+  const f = fileInput.files[0]; if (!f) return;
+  loadImageBlob(f);
+  fileInput.value = '';
+};
+fileCamInput.onchange = () => {
+  const f = fileCamInput.files[0]; if (!f) return;
+  loadImageBlob(f);
+  fileCamInput.value = '';
 };
 
 document.getElementById('btnCopy').onclick = async () => {
